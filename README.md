@@ -2,6 +2,16 @@
 
 A habit tracking iOS app built with SwiftUI. Helps users build good habits and track their progress.
 
+## Build status
+
+This public snapshot is incomplete. The iOS app target references missing types including `Challenge`, `UserPreferences`, and `ThemeManager`. Its API client contains placeholder sign-in methods. The feature list below describes the intended app.
+
+The Swift models build independently. With Swift 5.9 or later installed, run the model tests from the repository root.
+
+```sh
+swift test
+```
+
 ## What it does
 
 - Track daily habits with streak counters
@@ -36,21 +46,13 @@ Code is organized into folders by feature:
 
 - SwiftUI for the UI
 - Combine for reactive programming
-- Core Data for local storage
-- UserNotifications for push notifications
+- UserDefaults for the local habit, goal, and task caches
+- UserNotifications for scheduled reminders
 - StoreKit for in-app purchases
 
-## Requirements
+## iOS project
 
-- Xcode 15+
-- iOS 17+
-- Swift 5.9+
-
-## Getting started
-
-1. Clone this repo
-2. Open HabitPilot.xcodeproj in Xcode
-3. Run on simulator or device
+Open `HabitPilot.xcodeproj` in Xcode 16 or later to inspect the app source. The app target specifies iOS 18.0.
 
 ## License
 

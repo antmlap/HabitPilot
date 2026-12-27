@@ -33,3 +33,4 @@ class ErrorHandler: ObservableObject {
             self?.showError = true
         }
     }
+}

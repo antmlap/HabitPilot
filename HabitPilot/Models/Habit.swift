@@ -116,12 +116,25 @@ struct Habit: Identifiable, Codable {
     var type: HabitType // New: simple or incremental
     // Incremental habit support
     var dailyTarget: Int // How many times per day to complete (default 1)
-    var todayProgress: Int // How many times completed today (reset daily)
+    // Partial progress needs its own date because lastCompletedDate only changes at the target.
+    private var progressCount: Int
+    private var progressDate: Date
+    var todayProgress: Int {
+        get { Calendar.current.isDateInToday(progressDate) ? progressCount : 0 }
+        set {
+            if !Calendar.current.isDateInToday(progressDate) { wasCompletedToday = false }
+            progressCount = newValue
+            progressDate = Date()
+        }
+    }
     // Track if habit was completed today but then undone
     var wasCompletedToday: Bool // New: track if completed today but undone
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, notificationTime, isEnabled, streak, lastCompletedDate, createdAt, colorHex, scheduledDays, reminderMessage, frequency, customFrequency, multipleReminders, type, dailyTarget, todayProgress, wasCompletedToday
+        case id, name, description, notificationTime, isEnabled, streak, lastCompletedDate, createdAt
+        case colorHex, scheduledDays, reminderMessage, frequency, customFrequency, multipleReminders
+        case type, dailyTarget, progressDate, wasCompletedToday
+        case progressCount = "todayProgress"
     }
 
     init(from decoder: Decoder) throws {
@@ -142,7 +155,10 @@ struct Habit: Identifiable, Codable {
         multipleReminders = try container.decodeIfPresent([Date].self, forKey: .multipleReminders) ?? []
         type = try container.decodeIfPresent(HabitType.self, forKey: .type) ?? .simple
         dailyTarget = try container.decodeIfPresent(Int.self, forKey: .dailyTarget) ?? 1
-        todayProgress = try container.decodeIfPresent(Int.self, forKey: .todayProgress) ?? 0
+        progressCount = try container.decodeIfPresent(Int.self, forKey: .progressCount) ?? 0
+        // Legacy records only timestamped completed targets. Keep undated partial progress.
+        progressDate = try container.decodeIfPresent(Date.self, forKey: .progressDate)
+            ?? (progressCount >= dailyTarget ? lastCompletedDate : nil) ?? Date()
         wasCompletedToday = try container.decodeIfPresent(Bool.self, forKey: .wasCompletedToday) ?? false
     }
 
@@ -163,7 +179,8 @@ struct Habit: Identifiable, Codable {
         self.multipleReminders = multipleReminders.isEmpty ? [notificationTime] : multipleReminders
         self.type = type
         self.dailyTarget = dailyTarget
-        self.todayProgress = todayProgress
+        self.progressCount = todayProgress
+        self.progressDate = Date()
         self.wasCompletedToday = false
     }
     
@@ -185,94 +202,36 @@ struct Habit: Identifiable, Codable {
         self.multipleReminders = multipleReminders.isEmpty ? [notificationTime] : multipleReminders
         self.type = type
         self.dailyTarget = dailyTarget
-        self.todayProgress = todayProgress
+        self.progressCount = todayProgress
+        self.progressDate = (todayProgress >= dailyTarget ? lastCompletedDate : nil) ?? Date()
         self.wasCompletedToday = false
     }
     
     mutating func markCompleted() {
-        let today = Calendar.current.startOfDay(for: Date())
-        let oldStreak = streak
-        
-        // Check if this is a re-completion of today (after an undo)
-        if wasCompletedToday && lastCompletedDate == nil {
-            // Re-completing after undo - restore the streak to what it was before undo
-            streak = max(1, oldStreak + 1)
-            print("📝 Re-completing after undo: \(oldStreak) -> \(streak)")
-            lastCompletedDate = Date()
-            wasCompletedToday = true
-            return
-        }
-        
-        if let lastCompleted = lastCompletedDate {
-            let lastCompletedDay = Calendar.current.startOfDay(for: lastCompleted)
-            
-            if Calendar.current.isDate(today, inSameDayAs: lastCompletedDay) {
-                // Already completed today - don't increment streak again
-                print("📝 Already completed today, not incrementing streak")
-                return
-            }
-            
-            let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
-            if Calendar.current.isDate(lastCompletedDay, inSameDayAs: yesterday) {
-                // Consecutive day
-                streak += 1
-                print("📝 Consecutive day completion: \(oldStreak) -> \(streak)")
-            } else {
-                // Check if this completion follows the frequency pattern
-                if isCompletionValid() {
-                    streak += 1
-                    print("📝 Frequency-valid completion: \(oldStreak) -> \(streak)")
-                } else {
-                    // Break in streak due to frequency
-                    streak = 1
-                    print("📝 Break in streak, resetting to 1")
-                }
-            }
+        let now = Date()
+        let calendar = Calendar.current
+        if let lastCompletedDate {
+            guard !calendar.isDate(lastCompletedDate, inSameDayAs: now) else { return }
+            streak = isCompletionValid(on: now) ? streak + 1 : 1
+        } else if wasCompletedToday && calendar.isDate(progressDate, inSameDayAs: now) {
+            // Reaching the target after an undo restores today's original streak.
+            streak += 1
         } else {
-            // First completion
             streak = 1
-            print("📝 First completion, setting streak to 1")
         }
-        
-        lastCompletedDate = Date()
+        lastCompletedDate = now
+        progressDate = now
         wasCompletedToday = true
     }
-    
-    // Call this to increment progress for today
+
     mutating func incrementProgress() {
-        print("📈 Incrementing progress: Current progress \(todayProgress)/\(dailyTarget), completed today: \(isCompletedToday())")
-        
         if type == .incremental {
-            // Only reset if we haven't made any progress today
-            if todayProgress == 0 {
-                resetProgressIfNeeded()
-            }
-            
-            if todayProgress < dailyTarget {
-                todayProgress += 1
-                print("📈 Progress incremented to \(todayProgress)/\(dailyTarget)")
-                
-                if todayProgress == dailyTarget {
-                    // Only mark completed if not already completed today
-                    if !isCompletedToday() {
-                        print("📈 Target reached, marking completed")
-                        markCompleted()
-                    } else {
-                        print("📈 Target reached but already completed today, skipping markCompleted")
-                    }
-                }
-            } else {
-                print("📈 Already at target, not incrementing")
-            }
-        } else {
-            // For simple habits, only mark completed if not already completed today
-            if !isCompletedToday() {
-                print("📈 Simple habit, marking completed")
-                markCompleted()
-            } else {
-                print("📈 Simple habit already completed today, skipping markCompleted")
-            }
+            guard canIncrement else { return }
+            todayProgress += 1
+            guard todayProgress == dailyTarget else { return }
         }
+        // markCompleted guards duplicate completions by date, independently of the count.
+        markCompleted()
     }
 
     // Returns true if today's target is reached
@@ -307,47 +266,22 @@ struct Habit: Identifiable, Codable {
         type == .incremental && todayProgress < dailyTarget
     }
 
-    // Resets todayProgress if the day has changed
-    mutating func resetProgressIfNeeded() {
-        let calendar = Calendar.current
-        
-        // Reset wasCompletedToday flag if we're on a new day
-        if let lastCompleted = lastCompletedDate {
-            let isLastCompletedToday = calendar.isDateInToday(lastCompleted)
-            if !isLastCompletedToday {
-                wasCompletedToday = false
-            }
-        } else {
-            // If no lastCompletedDate, reset wasCompletedToday flag
-            wasCompletedToday = false
-        }
-        
-        // For incremental habits, only reset if we're on a new day
-        if type == .incremental {
-            // Only reset if we have a lastCompletedDate and it's from a different day
-            if let lastCompleted = lastCompletedDate {
-                let isLastCompletedToday = calendar.isDateInToday(lastCompleted)
-                
-                if !isLastCompletedToday {
-                    todayProgress = 0
-                }
-            }
-        }
-    }
-    
     // Check if this habit is scheduled for today
     func isScheduledForToday() -> Bool {
         scheduledDays.contains(Weekday.today())
     }
     
-    // Check if completion is valid based on frequency
-    func isCompletionValid() -> Bool {
-        guard let lastCompleted = lastCompletedDate else { return true }
-        
+    private func daysSinceCompletion(on date: Date) -> Int? {
+        guard let lastCompletedDate else { return nil }
         let calendar = Calendar.current
-        let today = Date()
-        let daysSinceLastCompletion = calendar.dateComponents([.day], from: lastCompleted, to: today).day ?? 0
-        
+        return calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: lastCompletedDate), to: calendar.startOfDay(for: date)
+        ).day
+    }
+
+    func isCompletionValid(on date: Date = Date()) -> Bool {
+        guard let daysSinceLastCompletion = daysSinceCompletion(on: date) else { return true }
+
         switch frequency {
         case .daily:
             return daysSinceLastCompletion <= 1
@@ -416,10 +350,7 @@ struct Habit: Identifiable, Codable {
     func shouldBeActiveToday() -> Bool {
         guard isScheduledForToday() else { return false }
         
-        if let lastCompleted = lastCompletedDate {
-            let calendar = Calendar.current
-            let today = Date()
-            let daysSinceLastCompletion = calendar.dateComponents([.day], from: lastCompleted, to: today).day ?? 0
+        if let daysSinceLastCompletion = daysSinceCompletion(on: Date()) {
             
             switch frequency {
             case .daily:
@@ -451,6 +382,7 @@ struct Habit: Identifiable, Codable {
         
         // Remove today's completion but mark that it was completed today
         lastCompletedDate = nil
+        progressDate = Date()
         wasCompletedToday = true // Keep this true to track that it was completed today
         
         // For incremental habits, also reset today's progress

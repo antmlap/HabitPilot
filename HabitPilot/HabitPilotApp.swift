@@ -79,7 +79,7 @@ struct HabitPilotApp: App {
                         case .notAuthenticated, .authenticating, .error:
                             LoginView()
                         case .authenticated:
-                            ContentView()
+                            MainView()
                                 .onAppear {
                                     Task {
                                         await dataCoordinator.syncAllData()
@@ -111,7 +111,7 @@ struct HabitPilotApp: App {
                         
                         // Load products when app starts
                         Task {
-                            await purchaseManager.loadProducts()
+                            await purchaseService.loadProducts()
                         }
                     }
                 }
